@@ -103,10 +103,14 @@ public sealed class CompanySignUpEndpointTests : IClassFixture<CompanySignUpHost
         Assert.Equal(4, Factory.Emails.Sent.Count);
     }
 
-    [Fact]
-    public async Task SignUp_FreeProvider_Returns422_WorkEmailRequired()
+    [Theory]
+    [InlineData("gmail.com")]
+    [InlineData("yahoo.com.vn")]
+    [InlineData("protonmail.com")]
+    [InlineData("pm.me")]
+    public async Task SignUp_FreeProvider_Returns422_WorkEmailRequired(string domain)
     {
-        var res = await SignUpAsync("someone@gmail.com");
+        var res = await SignUpAsync($"someone@{domain}");
 
         Assert.Equal(HttpStatusCode.UnprocessableEntity, res.StatusCode);
         Assert.Equal("WORK_EMAIL_REQUIRED", await ErrorCodeOf(res));
