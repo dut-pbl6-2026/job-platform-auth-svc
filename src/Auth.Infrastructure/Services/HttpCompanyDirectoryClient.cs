@@ -44,11 +44,11 @@ public sealed class HttpCompanyDirectoryClient(HttpClient http, ILogger<HttpComp
         return body.CompanyId;
     }
 
-    public async Task CreateJoinRequestAsync(Guid userId, Guid companyId, CancellationToken ct = default)
+    public async Task CreateJoinRequestAsync(Guid userId, Guid companyId, string requesterEmail, string requesterName, CancellationToken ct = default)
     {
         using var response = await SendAsync(
             "api/internal/company-join-requests",
-            new { userId, companyId },
+            new { userId, companyId, requesterEmail, requesterName },
             "join-request",
             ct);
         if (!response.IsSuccessStatusCode)
