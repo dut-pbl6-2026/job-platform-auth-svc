@@ -30,7 +30,7 @@ public sealed class FakeCompanyDirectory : ICompanyDirectoryClient
     public int DomainLookups { get; private set; }
     public int AvailabilityLookups { get; private set; }
     public List<CreatedCompany> CompaniesCreated { get; } = new();
-    public List<(Guid UserId, Guid CompanyId)> JoinRequests { get; } = new();
+    public List<(Guid UserId, Guid CompanyId, string RequesterEmail, string RequesterName)> JoinRequests { get; } = new();
 
     public void AddVerifiedCompany(string domain, string name)
     {
@@ -110,10 +110,10 @@ public sealed class FakeCompanyDirectory : ICompanyDirectoryClient
         }
     }
 
-    public Task CreateJoinRequestAsync(Guid userId, Guid companyId, CancellationToken ct = default)
+    public Task CreateJoinRequestAsync(Guid userId, Guid companyId, string requesterEmail, string requesterName, CancellationToken ct = default)
     {
         ConsumeCreateFailure();
-        lock (_gate) JoinRequests.Add((userId, companyId));
+        lock (_gate) JoinRequests.Add((userId, companyId, requesterEmail, requesterName));
         return Task.CompletedTask;
     }
 

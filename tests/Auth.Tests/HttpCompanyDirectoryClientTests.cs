@@ -139,9 +139,25 @@ public class HttpCompanyDirectoryClientTests
     {
         var handler = new StubHandler(_ => Json(HttpStatusCode.Created, """{"joinRequestId":"33333333-3333-3333-3333-333333333333","expiresAt":"2026-11-22T00:00:00Z"}"""));
 
-        await Client(handler).CreateJoinRequestAsync(Guid.NewGuid(), Guid.NewGuid());
+        await Client(handler).CreateJoinRequestAsync(Guid.NewGuid(), Guid.NewGuid(), "an@acme.example", "Nguyễn Văn An");
 
         Assert.Equal("/api/internal/company-join-requests", handler.Paths.Single());
+    }
+
+    [Fact]
+    public async Task JoinRequest_SendsTheRequesterEmailAndName()
+    {
+        var handler = new StubHandler(_ => Json(HttpStatusCode.Created, """{"joinRequestId":"33333333-3333-3333-3333-333333333333","expiresAt":"2026-11-22T00:00:00Z"}"""));
+        var userId = Guid.NewGuid();
+        var companyId = Guid.NewGuid();
+
+        await Client(handler).CreateJoinRequestAsync(userId, companyId, "an@acme.example", "Nguyễn Văn An");
+
+        using var body = System.Text.Json.JsonDocument.Parse(handler.Bodies.Single());
+        Assert.Equal(userId, body.RootElement.GetProperty("userId").GetGuid());
+        Assert.Equal(companyId, body.RootElement.GetProperty("companyId").GetGuid());
+        Assert.Equal("an@acme.example", body.RootElement.GetProperty("requesterEmail").GetString());
+        Assert.Equal("Nguyễn Văn An", body.RootElement.GetProperty("requesterName").GetString());
     }
 
     [Fact]
@@ -149,6 +165,6 @@ public class HttpCompanyDirectoryClientTests
     {
         var handler = new StubHandler(_ => new HttpResponseMessage(HttpStatusCode.InternalServerError));
 
-        await Assert.ThrowsAsync<CompanyDirectoryUnavailableException>(() => Client(handler).CreateJoinRequestAsync(Guid.NewGuid(), Guid.NewGuid()));
+        await Assert.ThrowsAsync<CompanyDirectoryUnavailableException>(() => Client(handler).CreateJoinRequestAsync(Guid.NewGuid(), Guid.NewGuid(), "an@acme.example", "An"));
     }
 }
