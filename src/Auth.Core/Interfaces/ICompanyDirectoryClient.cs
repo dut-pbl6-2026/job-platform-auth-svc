@@ -19,9 +19,12 @@ public interface ICompanyDirectoryClient
     /// <exception cref="CompanyDirectoryUnavailableException">Transport failure or any other non-success status.</exception>
     Task<Guid> CreateCompanyAsync(string companyName, string? taxCode, Guid createdBy, string emailDomain, CancellationToken ct = default);
 
-    /// <summary>Creates a Pending join request from the user to the Company.</summary>
+    /// <summary>
+    /// Creates a Pending join request from the user to the Company. The requester's email and full name go
+    /// with it so the company admin can see who is asking.
+    /// </summary>
     /// <exception cref="CompanyDirectoryUnavailableException">Transport failure or any non-success status.</exception>
-    Task CreateJoinRequestAsync(Guid userId, Guid companyId, CancellationToken ct = default);
+    Task CreateJoinRequestAsync(Guid userId, Guid companyId, string requesterEmail, string requesterName, CancellationToken ct = default);
 }
 
 /// <summary>job-svc could not be reached or answered with an error. Callers fail closed.</summary>

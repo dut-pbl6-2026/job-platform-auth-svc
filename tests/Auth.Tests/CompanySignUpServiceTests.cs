@@ -220,6 +220,9 @@ public sealed class CompanySignUpServiceTests : IAsyncLifetime
         var join = Assert.Single(_directory.JoinRequests);
         var user = await db.Users.SingleAsync(u => u.Email == "founder@acme.example");
         Assert.Equal(user.Id, join.UserId);
+        // The company admin sees who is asking (job-svc stores both on the request).
+        Assert.Equal("founder@acme.example", join.RequesterEmail);
+        Assert.Equal("Founder Name", join.RequesterName);
         Assert.True(user.IsActive);
         Assert.Equal("User", user.Role);
         Assert.Null(user.CompanyId);

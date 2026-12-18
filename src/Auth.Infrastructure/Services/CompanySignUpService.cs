@@ -152,7 +152,7 @@ public sealed class CompanySignUpService(
         try
         {
             if (matchedCompanyId is { } existingCompanyId)
-                await directory.CreateJoinRequestAsync(user.Id, existingCompanyId, ct);
+                await directory.CreateJoinRequestAsync(user.Id, existingCompanyId, user.Email, user.FullName, ct);
             else
                 companyId = await directory.CreateCompanyAsync(pending.CompanyName, pending.TaxCode, user.Id, domain, ct);
         }
