@@ -7,7 +7,7 @@ Auth service for **Vietnam Job Platform** (`pbl6`) — `dut-pbl6-2026`. `registe
 - `src/Auth.Api` — Web API `JWT Bearer` `Swagger` `health`
 - `src/Auth.Core` — `User` `RefreshToken` `PasswordResetToken` `EmailVerificationToken` `PendingCompanySignup` `EmailOutboxMessage` `AuditLog`
 - `src/Auth.Infrastructure` — `AuthDbContext` `Npgsql` `Migrations` `JwtTokenService` `BCrypt 12`
-- `tests` — `xunit` `PasswordHasher`
+- `tests` — `xunit` suites (`Auth.Tests` unit/integration/Postgres, `SharedContract.Tests`)
 - GitHub Packages feed (`nuget.config`) — `JobPlatform.SharedKernel 0.4.0`; restore needs `GITHUB_TOKEN` with `read:packages`
 
 ## Prerequisites
@@ -53,7 +53,7 @@ Update SharedKernel: bump the `PackageReference` to the version released from `j
 
 ```bash
 mise run run              # dotnet run --project src/Auth.Api
-curl http://localhost:5001/health   # {"status":"ok"}
+curl http://localhost:5001/health   # {"status":"ok","service":"auth"}
 curl -i -X POST http://localhost:5001/api/auth/register -H 'Content-Type: application/json' -d '{"email":"a@b.com","password":"SecureP@ss123","fullName":"Hoai"}' # 202 {"message":"Check your email to verify your account."}
 curl -X POST http://localhost:5001/api/auth/verify-email -H 'Content-Type: application/json' -d '{"token":"<token from the emailed link>"}' # 200 (link valid 24h, single use); bad/expired/used token: 422 VERIFICATION_TOKEN_INVALID
 curl -X POST http://localhost:5001/api/auth/login -H 'Content-Type: application/json' -d '{"email":"a@b.com","password":"SecureP@ss123"}' # 200 {accessToken,refreshToken,user} (401 until verified)
@@ -89,7 +89,7 @@ No connection string or secret is committed. Required environment variables:
   - Production uses a Google account: `SMTP_HOST=smtp.gmail.com`, `SMTP_PASS` is a Google App Password (2-Step Verification on), and `SMTP_FROM` must equal `SMTP_USER` because Gmail rewrites the From address.
 - `EMAIL_SENDER`: Development only. `log` writes each auth email, including its one-time link, to the console log and sends nothing (explicit opt-in). `smtp` forces SMTP. When unset, Development uses SMTP if `SMTP_HOST` is set and otherwise fails at startup, so emails are never silently dropped. `log` outside Development fails startup.
 - Auth emails go through a durable outbox (`EmailOutboxMessages` table). The registration or reset request writes its row in the same transaction as the account change, then returns without waiting for SMTP. A background worker sends due rows every 5 s. Failed sends retry with exponential backoff (1, 2, 4, 8, 16, then 30 minutes) and are given up after 8 failed attempts, with an Error log that names the row id. Rows are claimed with a lease, so several replicas can run the worker. Delivery is at-least-once: a crash after SMTP accepts a message but before the row is marked sent can send one duplicate.
-- `ForwardedHeaders__KnownNetworks`: the network the gateway runs in, comma-separated CIDRs or addresses (for example `10.0.0.0/8`). Only that peer may set `X-Forwarded-For`, so per-IP rate limits see the real client. **Required in Production.** Startup fails when it is empty or contains `0.0.0.0/0` or `::/0`. Use the gateway's exact subnet, not a wider one. Unset outside Production means forwarded headers are ignored.
+- `TRUSTED_PROXIES`: the network the gateway runs in, comma-separated CIDRs or addresses (for example `10.0.0.0/8`). The older `ForwardedHeaders__KnownNetworks` key is still read as a fallback. Only that peer may set `X-Forwarded-For`, so per-IP rate limits see the real client. **Required in Production.** Startup fails when it is empty or contains `0.0.0.0/0` or `::/0`. Use the gateway's exact subnet, not a wider one. Unset outside Production means forwarded headers are ignored.
 
 ## Schema migration (separate deploy step)
 

@@ -17,7 +17,7 @@ Agent uses `mise exec -- dotnet ...` / `mise exec -- infisical ...` due to non-i
 
 ## Scope
 
-`PBL6-12/13` MUST `AUTH-01` — `register/login/JWT/refresh/logout/forgot-reset` for Web+Mobile, `Port 5001` `net10.0` `YARP gateway`. Owner TM1 W1. DB `job_platform_auth`.
+`PBL6-12/13` MUST `AUTH-01` — `register/login/JWT/refresh/logout/forgot-reset` for Web+Mobile, `Port 5001` `net10.0`. Owner TM1 W1. DB `job_platform_auth`.
 
 ## Architecture — clean Api/Core/Infrastructure
 
@@ -50,8 +50,8 @@ Dependency: `Api → Infrastructure → Core → SharedKernel` (`PackageReferenc
 
 ## Data — EF Core (NFR `6-nfr.md:SEC-03,MAINT`)
 
-- `AuthDbContext: DbSet<User,RefreshToken,PasswordResetToken>` `UseNpgsql(ConnectionStrings:AuthDb / DATABASE_URL_AUTH)`. Fluent: `User Email unique 256 required FullName 128 Role 32 default User IsActive`, `RefreshToken TokenHash 128 required UserId FK ExpiresAt IsRevoked`, `PasswordResetToken same`.
-- Migrations `src/Auth.Infrastructure/Data/Migrations/` (Init, FixTokenHash, snapshot) — `mise run ef-check` (`dotnet ef migrations has-pending-model-changes`) in PR+CI, schema migration is a separate deploy step: `dotnet Auth.Api.dll migrate` (`Bootstrap/MigrateCommand.cs`, compose service `auth-migrate`). The web host never migrates on startup.
+- `AuthDbContext: DbSet<User,RefreshToken,PasswordResetToken,EmailVerificationToken,PendingCompanySignup,AuditLog,EmailOutboxMessage>` `UseNpgsql(ConnectionStrings:AuthDb / DATABASE_URL_AUTH)`. Fluent: `User Email unique 256 required FullName 128 Role 32 default User IsActive`, `RefreshToken TokenHash 128 required UserId FK ExpiresAt IsRevoked`, `PasswordResetToken same`.
+- Migrations `src/Auth.Infrastructure/Data/Migrations/` — `mise run ef-check` (`dotnet ef migrations has-pending-model-changes`) in PR+CI, schema migration is a separate deploy step: `dotnet Auth.Api.dll migrate` (`Bootstrap/MigrateCommand.cs`, compose service `auth-migrate`). The web host never migrates on startup.
 - `NFR REL-01` retry 3 exp backoff, pooling `MaxPoolSize=20` via infra `env`.
 
 ## HttpClient — outbound rules
@@ -64,7 +64,7 @@ Dependency: `Api → Infrastructure → Core → SharedKernel` (`PackageReferenc
 
 ## Security (SRS 6 `SEC-*`)
 
-`SEC-03 bcrypt WorkFactor=12` via `BCrypt.Net-Next 4.0.3` in `PasswordHasherService.cs: Hash/Verify` only, `SEC-09 refresh SHA256 indexed daily purge`, `SEC-04 TLS1.2+`, `SEC-05 SQLi param + XSS encode + CSRF token`, `SEC-06 layered rate limiting: gateway coarse per-IP 600/min (DDoS/bot) + auth-svc fine-grained per IP (fixed window in Redis `REDIS_URL`, shared across replicas, 500 ms timeout, fail-open on store error, 429): login 10/15min, register 10/h, refresh 30/15min, reset 10/h, forgot-password 5/h, resend-verification 5/h`, direct-to-service bypass loses DDoS layer (private networking once off free tier), `SEC-07 audit log auth`, `SEC-08 CV private` N/A for auth, `SEC-10 CORS trusted` via gateway.
+`SEC-03 bcrypt WorkFactor=12` via `BCrypt.Net-Next 4.2.0` in `PasswordHasherService.cs: Hash/Verify` only, `SEC-09 refresh SHA256 indexed daily purge`, `SEC-04 TLS1.2+`, `SEC-05 SQLi param + XSS encode + CSRF token`, `SEC-06 layered rate limiting: gateway coarse per-IP 600/min (DDoS/bot) + auth-svc fine-grained per IP (fixed window in Redis `REDIS_URL`, shared across replicas, 500 ms timeout, fail-open on store error, 429): login 10/15min, register 10/h, refresh 30/15min, reset 10/h, forgot-password 5/h, resend-verification 5/h`, direct-to-service bypass loses DDoS layer (private networking once off free tier), `SEC-07 audit log auth`, `SEC-08 CV private` N/A for auth, `SEC-10 CORS trusted` via gateway.
 
 ## 2026 best practice (NFR `MAINT`)
 
@@ -83,7 +83,7 @@ Dependency: `Api → Infrastructure → Core → SharedKernel` (`PackageReferenc
 
 ## Forwarded client IPs
 
-- `ForwardedHeaders__KnownNetworks` lists the gateway's network (CIDR or address, comma-separated). Only that peer's `X-Forwarded-For` is trusted (`ForwardLimit=1`, the entry the gateway appended). Required in Production: startup fails when it is empty or contains `0.0.0.0/0` or `::/0`. Production value: the gateway's subnet, for example `10.0.0.0/8` on the private network. Set the exact subnet in the deploy environment.
+- `TRUSTED_PROXIES` lists the gateway's network (CIDR or address, comma-separated); `ForwardedHeaders__KnownNetworks` is still read as a fallback. Only that peer's `X-Forwarded-For` is trusted (`ForwardLimit=1`, the entry the gateway appended). Required in Production: startup fails when it is empty or contains `0.0.0.0/0` or `::/0`. Production value: the gateway's subnet, for example `10.0.0.0/8` on the private network. Set the exact subnet in the deploy environment.
 - Implementation: `src/Auth.Api/Networking/ForwardedProxyTrust.cs` (same rule as the gateway's `ForwardedProxyTrust`).
 
 ## Admin bootstrap (one-time)
@@ -100,7 +100,7 @@ mise trust && mise install
 mise run sync-env && mise run verify # 14
 mise run build && mise run test && mise run format
 mise run ef-check
-mise run run  # http://localhost:5001/health → {"status":"ok"}
+mise run run  # http://localhost:5001/health → {"status":"ok","service":"auth"}
 ```
 
 `feature/* → main` (PR template: Changes/How to verify/Checklist bump the `JobPlatform.SharedKernel` `PackageReference` if the shared release changed).

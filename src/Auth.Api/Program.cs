@@ -102,7 +102,7 @@ builder.Services.AddSingleton(new ClientIpResolver(forwardedProxyNetworks));
 
 // CORS
 var corsOriginsRaw = builder.Configuration["CORS_ORIGINS"]
-    ?? "http://localhost:5173,http://localhost:3000,https://jp-web.vercel.app,https://job-platform-web.vercel.app";
+    ?? "http://localhost:5173,http://localhost:3000,https://job-platform-web.vercel.app";
 var origins = corsOriginsRaw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 var originSet = new HashSet<string>(origins, StringComparer.OrdinalIgnoreCase);
 
@@ -313,7 +313,7 @@ builder.Services.AddAuthorizationBuilder()
 builder.Services.AddSingleton<IpRateLimiter>();
 
 // OpenAPI & Health
-// /health = static liveness (Render healthCheckPath). /health/ready = real dependency checks.
+// /health = static liveness (Docker healthcheck). /health/ready = real dependency checks.
 var healthChecks = builder.Services.AddHealthChecks()
     .AddCheck<DatabaseHealthCheck>("postgres", tags: [HealthCheckTags.Ready]);
 if (!string.IsNullOrWhiteSpace(redisUrl))
