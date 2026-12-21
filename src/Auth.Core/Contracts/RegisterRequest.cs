@@ -29,9 +29,10 @@ public record LoginRequest(
 public record UserDto(Guid Id, string Email, string FullName, string Role, Guid? CompanyId);
 
 /// <summary>
-/// <c>RefreshToken</c> is null when the web client asked for it as a cookie (<c>X-Auth-Transport: cookie</c>).
+/// <c>AccessToken</c> and <c>RefreshToken</c> are null when the web client asked for them as HttpOnly cookies
+/// (<c>X-Auth-Transport: cookie</c>).
 /// </summary>
-public record AuthResponse(string AccessToken, string? RefreshToken, UserDto User)
+public record AuthResponse(string? AccessToken, string? RefreshToken, UserDto User)
 {
     /// <summary>When the refresh token expires (UTC); sets the cookie's lifetime. Never serialized.</summary>
     [JsonIgnore]
