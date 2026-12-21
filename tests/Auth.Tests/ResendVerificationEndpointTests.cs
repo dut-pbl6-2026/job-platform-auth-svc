@@ -134,7 +134,7 @@ public sealed class ResendVerificationEndpointTests : IClassFixture<RecordingAut
         await client.PostAsJsonAsync("/api/auth/verify-email", new VerifyEmailRequest(verifyToken));
         var login = await client.PostAsJsonAsync("/api/auth/login", new LoginRequest(email, Password));
         var auth = await login.Content.ReadFromJsonAsync<AuthResponse>();
-        var body = new RefreshRequest(auth!.RefreshToken);
+        var body = new RefreshRequest(auth!.RefreshToken!);
 
         var responses = await Task.WhenAll(
             client.PostAsJsonAsync("/api/auth/refresh", body),

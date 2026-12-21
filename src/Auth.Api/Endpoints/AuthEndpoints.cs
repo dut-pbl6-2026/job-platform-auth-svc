@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Auth.Api.Filters;
 using Auth.Core.Contracts;
 using Auth.Api.RateLimiting;
+using Auth.Api.Security;
 using Auth.Core.Interfaces;
 using Auth.Core.Security;
 using Microsoft.AspNetCore.Http.HttpResults;
@@ -142,6 +143,7 @@ public static class AuthEndpoints
 
         group.MapPost("/login", async (
             LoginRequest req,
+            HttpContext http,
             IAuthService svc,
             CancellationToken ct) =>
         {
@@ -155,7 +157,7 @@ public static class AuthEndpoints
                 return Results.BadRequest(new Microsoft.AspNetCore.Mvc.ProblemDetails { Status = 400, Detail = result.Error });
             }
 
-            return Results.Ok(result.Value!);
+            return Results.Ok(IssueRefreshToken(http, result.Value!));
         })
         .WithName("Login")
         .WithSummary("Login and issue JWT")
@@ -166,13 +168,26 @@ public static class AuthEndpoints
         .ProducesProblem(403);
 
         group.MapPost("/refresh", async (
-            RefreshRequest req,
+            RefreshRequest? req,
+            HttpContext http,
             IAuthService svc,
             CancellationToken ct) =>
         {
-            var result = await svc.RefreshAsync(req.RefreshToken, ct);
+            var cookieMode = RefreshTokenCookie.IsRequested(http.Request);
+            // A body token wins: that is how a web session kept in localStorage moves into the cookie.
+            var token = req?.RefreshToken ?? (cookieMode ? RefreshTokenCookie.Read(http.Request) : null);
+            if (token is null)
+            {
+                return cookieMode
+                    ? Results.Unauthorized()
+                    : Results.ValidationProblem(new Dictionary<string, string[]> { ["RefreshToken"] = ["RefreshToken is required"] });
+            }
+
+            var result = await svc.RefreshAsync(token, ct);
             if (!result.IsSuccess)
             {
+                if (cookieMode)
+                    RefreshTokenCookie.Clear(http.Response);
                 if (result.Error == "Refresh token revoked" || result.Error == "Invalid refresh token")
                     return Results.Unauthorized();
                 if (result.Error == "Refresh token expired")
@@ -182,7 +197,7 @@ public static class AuthEndpoints
                 return Results.BadRequest(new Microsoft.AspNetCore.Mvc.ProblemDetails { Status = 400, Detail = result.Error });
             }
 
-            return Results.Ok(result.Value!);
+            return Results.Ok(IssueRefreshToken(http, result.Value!));
         })
         .WithName("Refresh")
         .WithSummary("Rotate refresh token (family-scoped reuse detection)")
@@ -194,6 +209,7 @@ public static class AuthEndpoints
         group.MapPost("/logout", async (
             ClaimsPrincipal user,
             LogoutRequest? req,
+            HttpContext http,
             IAuthService svc,
             CancellationToken ct) =>
         {
@@ -201,7 +217,11 @@ public static class AuthEndpoints
             if (sub == null || !Guid.TryParse(sub, out var userId))
                 return Results.Unauthorized();
 
-            var result = await svc.LogoutAsync(userId, req?.RefreshToken, ct);
+            var cookieMode = RefreshTokenCookie.IsRequested(http.Request);
+            var token = req?.RefreshToken ?? (cookieMode ? RefreshTokenCookie.Read(http.Request) : null);
+            if (cookieMode)
+                RefreshTokenCookie.Clear(http.Response);
+            var result = await svc.LogoutAsync(userId, token, ct);
             if (!result.IsSuccess)
                 return Results.BadRequest(new Microsoft.AspNetCore.Mvc.ProblemDetails { Status = 400, Detail = result.Error });
 
@@ -286,4 +306,16 @@ public static class AuthEndpoints
         title: "Invalid verification token",
         detail: CompanySignUpErrors.VerificationTokenInvalidMessage,
         extensions: new Dictionary<string, object?> { ["errorCode"] = CompanySignUpErrors.VerificationTokenInvalidCode });
+
+    /// <summary>
+    /// In cookie mode the refresh token goes into the HttpOnly cookie and the body carries null; otherwise
+    /// the body keeps it (mobile).
+    /// </summary>
+    private static AuthResponse IssueRefreshToken(HttpContext http, AuthResponse response)
+    {
+        if (!RefreshTokenCookie.IsRequested(http.Request) || response.RefreshToken is null)
+            return response;
+        RefreshTokenCookie.Write(http.Response, response.RefreshToken, response.RefreshTokenExpiresAtUtc);
+        return response with { RefreshToken = null };
+    }
 }
