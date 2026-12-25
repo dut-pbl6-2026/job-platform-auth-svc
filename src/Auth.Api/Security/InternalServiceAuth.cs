@@ -18,6 +18,9 @@ public static class InternalServiceAuth
     /// <summary>Token job-svc presents on <c>POST /api/internal/users/{id}/link-company</c> (AUTH-01-12, AUTH-01-14).</summary>
     public const string JobCallerTokenKey = "AUTH_INTERNAL_TOKEN_FOR_JOB";
 
+    /// <summary>Token app-svc presents on <c>GET /api/internal/companies/{companyId}/members</c>.</summary>
+    public const string AppCallerTokenKey = "AUTH_INTERNAL_TOKEN_FOR_APP";
+
     private const string BearerPrefix = "Bearer ";
 
     /// <summary>
