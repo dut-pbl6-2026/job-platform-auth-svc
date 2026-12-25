@@ -123,8 +123,8 @@ public static class OAuthEndpoints
         if (user is null || !passwordMatches || !user.IsEmailVerified || !user.IsActive)
         {
             logger.LogWarning(
-                "AUDIT OAuthEvent=LoginFailed Email={Email}",
-                LogRedaction.MaskEmail(email));
+                "AUDIT OAuthEvent=LoginFailed ClientId={ClientId}",
+                client.ClientId);
             return new OAuthPageResult(pages.Login(
                 request, client.ClientName, "Kiểm tra lại thông tin đăng nhập hoặc xác minh email của bạn.", email));
         }
