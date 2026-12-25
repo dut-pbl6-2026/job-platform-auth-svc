@@ -9,18 +9,15 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Testcontainers.PostgreSql;
 
 namespace Auth.Tests;
 
 public sealed class CustomAuthFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {
 
-    // Same as PostgresFixture: rely on the module default pg_isready probe.
-    private readonly PostgreSqlContainer _container = new PostgreSqlBuilder("postgres:16-alpine")
-        .Build();
+    private PostgresTestServer? _server;
 
-    public string ConnectionString => _container.GetConnectionString();
+    public string ConnectionString => _server!.ConnectionString;
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -62,7 +59,7 @@ public sealed class CustomAuthFactory : WebApplicationFactory<Program>, IAsyncLi
     {
         // Generous timeout: CI image pulls on ubuntu-latest can stall.
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
-        await _container.StartAsync(cts.Token);
+        _server = await PostgresTestServer.StartAsync(cts.Token);
         using var scope = Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AuthDbContext>();
         await db.Database.MigrateAsync(cts.Token);
@@ -70,7 +67,8 @@ public sealed class CustomAuthFactory : WebApplicationFactory<Program>, IAsyncLi
 
     public new async Task DisposeAsync()
     {
-        await _container.DisposeAsync();
+        if (_server is not null)
+            await _server.DisposeAsync();
         await base.DisposeAsync();
     }
 

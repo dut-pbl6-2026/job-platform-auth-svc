@@ -377,7 +377,7 @@ public class AuthService : IAuthService
     }
 
     /// <summary>
-    /// Revokes every still-valid refresh token of the user in one save. A conflict means a concurrent refresh
+    /// Revokes every still-valid refresh token of the user, web session and OAuth alike, in one save. A conflict means a concurrent refresh
     /// or logout changed one of those rows; the whole save rolled back, so the rows are reloaded and the
     /// revocation runs once more. Returns null when the second attempt also conflicts (nothing was revoked).
     /// </summary>
@@ -389,13 +389,12 @@ public class AuthService : IAuthService
                 .Where(x => x.UserId == userId && !x.IsRevoked && x.ExpiresAt > DateTime.UtcNow)
                 .ToListAsync(ct);
             foreach (var t in actives) t.Revoke();
-            if (actives.Count == 0)
-                return 0;
+            var oauthRevoked = await OAuthGrantRevocation.RevokeAsync(_db, userId, ct: ct);
 
             try
             {
                 await _db.SaveChangesAsync(ct);
-                return actives.Count;
+                return actives.Count + oauthRevoked;
             }
             catch (DbUpdateConcurrencyException ex)
             {
@@ -471,6 +470,7 @@ public class AuthService : IAuthService
 
         var actives = await _db.RefreshTokens.Where(x => x.UserId == user.Id && !x.IsRevoked).ToListAsync(ct);
         foreach (var t in actives) t.Revoke();
+        await OAuthGrantRevocation.RevokeAsync(_db, user.Id, ct: ct);
 
         try
         {
