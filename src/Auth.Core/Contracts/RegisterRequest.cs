@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
 
 namespace Auth.Core.Contracts;
 
@@ -27,7 +28,16 @@ public record LoginRequest(
 
 public record UserDto(Guid Id, string Email, string FullName, string Role, Guid? CompanyId);
 
-public record AuthResponse(string AccessToken, string RefreshToken, UserDto User);
+/// <summary>
+/// <c>AccessToken</c> and <c>RefreshToken</c> are null when the web client asked for them as HttpOnly cookies
+/// (<c>X-Auth-Transport: cookie</c>).
+/// </summary>
+public record AuthResponse(string? AccessToken, string? RefreshToken, UserDto User)
+{
+    /// <summary>When the refresh token expires (UTC); sets the cookie's lifetime. Never serialized.</summary>
+    [JsonIgnore]
+    public DateTime RefreshTokenExpiresAtUtc { get; init; }
+}
 
 public record RefreshRequest([property: Required, NonWhitespace(ErrorMessage = "RefreshToken is required")] string RefreshToken);
 

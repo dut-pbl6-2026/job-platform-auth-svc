@@ -42,7 +42,7 @@ public sealed class AccessTokenLifetimeTests : IClassFixture<RecordingAuthFactor
         var client = _factory.CreateClient();
         var auth = await LoginAsync();
 
-        var refreshed = await client.PostAsJsonAsync("/api/auth/refresh", new RefreshRequest(auth.RefreshToken));
+        var refreshed = await client.PostAsJsonAsync("/api/auth/refresh", new RefreshRequest(auth.RefreshToken!));
 
         Assert.Equal(HttpStatusCode.OK, refreshed.StatusCode);
         var body = await refreshed.Content.ReadFromJsonAsync<AuthResponse>();

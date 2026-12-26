@@ -271,7 +271,7 @@ public class AuthService : IAuthService
 
         _logger.LogInformation("AUDIT AuthEvent=LoginSuccess UserId={UserId} RememberMe={RememberMe} CompanyId={CompanyId}", user.Id, request.RememberMe, user.CompanyId);
         var dto = new UserDto(user.Id, user.Email, user.FullName, user.Role, user.CompanyId);
-        return Result<AuthResponse>.Success(new AuthResponse(accessToken, refreshToken, dto));
+        return Result<AuthResponse>.Success(new AuthResponse(accessToken, refreshToken, dto) { RefreshTokenExpiresAtUtc = expiresAt });
     }
 
     public async Task<Result<AuthResponse>> RefreshAsync(string refreshToken, CancellationToken ct = default)
@@ -338,7 +338,7 @@ public class AuthService : IAuthService
         var newAccess = _jwt.GenerateAccessToken(user.Id, user.Email, user.Role, user.CompanyId, user.FullName);
         _logger.LogInformation("AUDIT AuthEvent=RefreshSuccess Family={Family} UserId={UserId}", stored.TokenFamily, user.Id);
         var dto = new UserDto(user.Id, user.Email, user.FullName, user.Role, user.CompanyId);
-        return Result<AuthResponse>.Success(new AuthResponse(newAccess, newRefresh, dto));
+        return Result<AuthResponse>.Success(new AuthResponse(newAccess, newRefresh, dto) { RefreshTokenExpiresAtUtc = expiresAt });
     }
 
     public async Task<Result> LogoutAsync(Guid userId, string? refreshToken, CancellationToken ct = default)

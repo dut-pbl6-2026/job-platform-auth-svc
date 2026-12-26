@@ -281,6 +281,13 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
         };
         o.Events = new JwtBearerEvents
         {
+            // Web cookie mode: the access token is an HttpOnly cookie (see AuthCookies). Read only with
+            // X-Auth-Transport: cookie and no Authorization header.
+            OnMessageReceived = context =>
+            {
+                context.Token ??= AuthCookies.ReadAccess(context.Request);
+                return Task.CompletedTask;
+            },
             OnTokenValidated = async context =>
             {
                 var principal = context.Principal;
