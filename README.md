@@ -8,15 +8,15 @@ Prerequisites: `mise`, Docker, PostgreSQL (from the infra stack), and `GITHUB_TO
 
 ```bash
 mise trust && mise install
-# export the variables below, then:
-dotnet run --project src/Auth.Api -- migrate
+mise run sync-env     # writes .env; or export the variables below
+mise run run migrate
 mise run run          # http://localhost:5001/health
 ```
 
 Create the first admin once (set `ADMIN_BOOTSTRAP_EMAIL` and `ADMIN_BOOTSTRAP_PASSWORD`; 8+ characters, 1 uppercase, 1 digit):
 
 ```bash
-dotnet run --project src/Auth.Api -- bootstrap-admin
+mise run run bootstrap-admin
 ```
 
 ## Test
@@ -30,7 +30,7 @@ Integration tests need Docker, or a local PostgreSQL given in `TEST_POSTGRES`.
 
 ## Configuration
 
-The service reads environment variables only; it does not load `.env`. `mise run sync-env` (bash, with the infra repo cloned next to this one) writes `.env` with the dev values.
+`mise run run` loads the repo-root `.env` if it exists (its values override exported variables); a bare `dotnet run` does not. `mise run sync-env` (with the infra repo cloned next to this one; Git for Windows on Windows) writes `.env` with the dev values.
 
 | Variable | Value for local development |
 |---|---|
