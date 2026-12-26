@@ -1,32 +1,26 @@
 using Auth.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
-using Testcontainers.PostgreSql;
 
 namespace Auth.Tests.Fixtures;
 
 /// <summary>
-/// Shared PostgreSQL Testcontainer for integration tests.
-/// One container per test run; each test truncates all user tables beforehand
-/// (see <see cref="ResetAsync"/>) so tests stay isolated without paying
+/// Shared PostgreSQL for integration tests (a local server when TEST_POSTGRES is set,
+/// otherwise a Testcontainer). One database per test run; each test truncates all user
+/// tables beforehand (see <see cref="ResetAsync"/>) so tests stay isolated without paying
 /// per-test database creation cost.
 /// </summary>
 public sealed class PostgresFixture : IAsyncLifetime
 {
-    // NOTE: no explicit WithWaitStrategy — PostgreSqlBuilder's default
-    // (pg_isready readiness probe) is strictly stronger than a TCP port
-    // check: an open port does not mean Postgres accepts connections yet.
-    // CI pull stalls are guarded by the 3-minute CTS in InitializeAsync.
-    private readonly PostgreSqlContainer _container = new PostgreSqlBuilder("postgres:16-alpine")
-        .Build();
+    private PostgresTestServer? _server;
 
-    public string ConnectionString => _container.GetConnectionString();
+    public string ConnectionString => _server!.ConnectionString;
 
     public async Task InitializeAsync()
     {
         // Generous timeout: CI image pulls on ubuntu-latest can stall.
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
-        await _container.StartAsync(cts.Token);
+        _server = await PostgresTestServer.StartAsync(cts.Token);
 
         var options = new DbContextOptionsBuilder<AuthDbContext>()
             .UseNpgsql(ConnectionString)
@@ -35,7 +29,11 @@ public sealed class PostgresFixture : IAsyncLifetime
         await db.Database.MigrateAsync(cts.Token);
     }
 
-    public Task DisposeAsync() => _container.DisposeAsync().AsTask();
+    public async Task DisposeAsync()
+    {
+        if (_server is not null)
+            await _server.DisposeAsync();
+    }
 
     public AuthDbContext CreateDbContext()
     {

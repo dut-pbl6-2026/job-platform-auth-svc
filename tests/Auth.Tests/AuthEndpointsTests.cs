@@ -1,36 +1,53 @@
+using Auth.Infrastructure.Services;
 using System.Net;
 using System.Net.Http.Json;
 using Auth.Core.Contracts;
 using Auth.Infrastructure.Data;
+using Auth.Tests.Fixtures;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Testcontainers.PostgreSql;
 
 namespace Auth.Tests;
 
 public sealed class CustomAuthFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {
-    // Same as PostgresFixture: rely on the module default pg_isready probe.
-    private readonly PostgreSqlContainer _container = new PostgreSqlBuilder("postgres:16-alpine")
-        .Build();
 
-    public string ConnectionString => _container.GetConnectionString();
+    private PostgresTestServer? _server;
+
+    public string ConnectionString => _server!.ConnectionString;
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
+        builder.UseSetting(JwtSigningKeys.SigningKeyPemSetting, TestSigningKeys.PrivateKeyPemBase64);
+        // Read lazily when the host is built (after InitializeAsync has started the container).
+        builder.UseSetting("ConnectionStrings:AuthDb", ConnectionString);
+        builder.UseSetting("WEB_URL", "http://localhost:5173");
+        // Placeholders that satisfy the outside-Development SMTP check. The recording sender replaces the SMTP sender.
+        builder.UseSetting("SMTP_HOST", "smtp.test.invalid");
+        builder.UseSetting("SMTP_USER", "test-user");
+        builder.UseSetting("SMTP_PASS", "test-pass");
+        builder.UseSetting("SMTP_FROM", "no-reply@test.invalid");
+        // Per-caller internal tokens are required outside Development. Values are placeholders.
+        builder.UseSetting("AUTH_INTERNAL_TOKEN_FOR_NOTIF", RecordingAuthFactory.NotifInternalToken);
+        builder.UseSetting("JOB_INTERNAL_TOKEN_FOR_AUTH", RecordingAuthFactory.OutboundJobToken);
+        builder.UseSetting("APP_INTERNAL_TOKEN_FOR_AUTH", "test-app-internal-token-0123456789abcdef");
+        builder.ConfigureTestServices(services =>
+        {
+            services.AddSingleton<Auth.Core.Interfaces.IEmailSender>(new RecordingEmailSender());
+            EmailOutboxWorkerRemoval.Remove(services);
+        });
         builder.ConfigureServices(services =>
         {
             var descriptor = services.SingleOrDefault(d => d.ServiceType == typeof(DbContextOptions<AuthDbContext>));
             if (descriptor is not null)
                 services.Remove(descriptor);
             services.AddDbContext<AuthDbContext>(o => o.UseNpgsql(ConnectionString));
-            // Ensure Jwt secret is deterministic for CI
             services.Configure<SharedKernel.JwtOptions>(o =>
             {
-                o.Secret = "dev-jwt-secret-change-me-32chars-min";
                 o.Issuer = "job-platform";
                 o.Audience = "job-platform";
                 o.ExpiresMinutes = 60;
@@ -42,7 +59,7 @@ public sealed class CustomAuthFactory : WebApplicationFactory<Program>, IAsyncLi
     {
         // Generous timeout: CI image pulls on ubuntu-latest can stall.
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
-        await _container.StartAsync(cts.Token);
+        _server = await PostgresTestServer.StartAsync(cts.Token);
         using var scope = Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AuthDbContext>();
         await db.Database.MigrateAsync(cts.Token);
@@ -50,7 +67,8 @@ public sealed class CustomAuthFactory : WebApplicationFactory<Program>, IAsyncLi
 
     public new async Task DisposeAsync()
     {
-        await _container.DisposeAsync();
+        if (_server is not null)
+            await _server.DisposeAsync();
         await base.DisposeAsync();
     }
 
@@ -100,31 +118,15 @@ public class AuthEndpointsTests : IClassFixture<CustomAuthFactory>, IAsyncLifeti
     }
 
     [Fact]
-    public async Task Register_201_WithRelativeLocation()
+    public async Task Register_202_WithGenericMessageAndNoUserId()
     {
         var client = _factory.CreateClient();
         var req = new RegisterRequest($"user{Guid.NewGuid():N}@test.com", "SecureP@ss123", "Test User");
         var res = await client.PostAsJsonAsync("/api/auth/register", req);
-        Assert.Equal(HttpStatusCode.Created, res.StatusCode);
-        var location = res.Headers.Location?.ToString();
-        Assert.NotNull(location);
-        Assert.StartsWith("/api/users/", location);
+        Assert.Equal(HttpStatusCode.Accepted, res.StatusCode);
         var body = await res.Content.ReadFromJsonAsync<RegisterResponse>();
         Assert.NotNull(body);
-        Assert.NotEqual(Guid.Empty, body!.UserId);
-        Assert.Equal("registered", body.Message);
-        Assert.EndsWith(body.UserId.ToString(), location);
-    }
-
-    [Fact]
-    public async Task Register_Duplicate_409()
-    {
-        var client = _factory.CreateClient();
-        var req = new RegisterRequest($"dup{Guid.NewGuid():N}@test.com", "SecureP@ss123", "Dup");
-        var first = await client.PostAsJsonAsync("/api/auth/register", req);
-        Assert.Equal(HttpStatusCode.Created, first.StatusCode);
-        var second = await client.PostAsJsonAsync("/api/auth/register", req);
-        Assert.Equal(HttpStatusCode.Conflict, second.StatusCode);
+        Assert.Equal("Check your email to verify your account.", body!.Message);
     }
 
     [Fact]
@@ -133,6 +135,8 @@ public class AuthEndpointsTests : IClassFixture<CustomAuthFactory>, IAsyncLifeti
         var client = _factory.CreateClient();
         var email = $"login{Guid.NewGuid():N}@test.com";
         await client.PostAsJsonAsync("/api/auth/register", new RegisterRequest(email, "SecureP@ss123", "Login"));
+        await using (var scope = _factory.Services.CreateAsyncScope())
+            await AccountHelpers.VerifyEmailAsync(scope.ServiceProvider.GetRequiredService<AuthDbContext>(), email);
         var loginRes = await client.PostAsJsonAsync("/api/auth/login", new LoginRequest(email, "SecureP@ss123"));
         Assert.Equal(HttpStatusCode.OK, loginRes.StatusCode);
         var body = await loginRes.Content.ReadFromJsonAsync<AuthResponse>();
@@ -148,6 +152,8 @@ public class AuthEndpointsTests : IClassFixture<CustomAuthFactory>, IAsyncLifeti
         var client = _factory.CreateClient();
         var email = $"bad{Guid.NewGuid():N}@test.com";
         await client.PostAsJsonAsync("/api/auth/register", new RegisterRequest(email, "SecureP@ss123", "Bad"));
+        await using (var scope = _factory.Services.CreateAsyncScope())
+            await AccountHelpers.VerifyEmailAsync(scope.ServiceProvider.GetRequiredService<AuthDbContext>(), email);
         var bad = await client.PostAsJsonAsync("/api/auth/login", new LoginRequest(email, "wrong"));
         Assert.Equal(HttpStatusCode.Unauthorized, bad.StatusCode);
     }
