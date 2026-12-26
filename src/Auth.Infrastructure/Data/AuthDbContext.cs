@@ -13,6 +13,11 @@ public class AuthDbContext : DbContext
     public DbSet<PendingCompanySignup> PendingCompanySignups => Set<PendingCompanySignup>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<EmailOutboxMessage> EmailOutboxMessages => Set<EmailOutboxMessage>();
+    public DbSet<OAuthClient> OAuthClients => Set<OAuthClient>();
+    public DbSet<OAuthAuthorizationCode> OAuthAuthorizationCodes => Set<OAuthAuthorizationCode>();
+    public DbSet<OAuthConsent> OAuthConsents => Set<OAuthConsent>();
+    public DbSet<OAuthRefreshToken> OAuthRefreshTokens => Set<OAuthRefreshToken>();
+    public DbSet<OAuthAuditLog> OAuthAuditLogs => Set<OAuthAuditLog>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -93,6 +98,64 @@ public class AuthDbContext : DbContext
             e.Property(x => x.Action).IsRequired().HasMaxLength(64);
             e.Property(x => x.TargetType).IsRequired().HasMaxLength(64);
             e.Property(x => x.Reason).HasMaxLength(500);
+        });
+        b.Entity<OAuthClient>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.ClientId).IsUnique();
+            e.Property(x => x.ClientId).HasMaxLength(128).IsRequired();
+            e.Property(x => x.ClientSecretHash).HasMaxLength(256);
+            e.Property(x => x.ClientName).HasMaxLength(100).IsRequired();
+            e.Property(x => x.RedirectUris).HasColumnType("text").IsRequired();
+            e.Property(x => x.GrantTypes).HasColumnType("text").IsRequired();
+            e.Property(x => x.Scopes).HasColumnType("text").IsRequired();
+            e.Property(x => x.IsActive).HasDefaultValue(true);
+        });
+        b.Entity<OAuthAuthorizationCode>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.CodeHash).IsUnique();
+            e.HasIndex(x => x.UserId);
+            e.HasIndex(x => x.ExpiresAt);
+            e.Property(x => x.ClientId).HasMaxLength(128).IsRequired();
+            e.Property(x => x.CodeHash).HasMaxLength(128).IsRequired();
+            e.Property(x => x.RedirectUri).HasMaxLength(2048).IsRequired();
+            e.Property(x => x.Scope).HasMaxLength(1000).IsRequired();
+            e.Property(x => x.Resource).HasMaxLength(512).IsRequired();
+            e.Property(x => x.CodeChallenge).HasMaxLength(128).IsRequired();
+            // A code is redeemable once: the UPDATE matches only while ConsumedAt is still null.
+            e.Property(x => x.ConsumedAt).IsConcurrencyToken();
+        });
+        b.Entity<OAuthConsent>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => new { x.UserId, x.ClientId }).IsUnique();
+            e.Property(x => x.ClientId).HasMaxLength(128).IsRequired();
+            e.Property(x => x.Scopes).HasMaxLength(1000).IsRequired();
+        });
+        b.Entity<OAuthRefreshToken>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.TokenHash).IsUnique();
+            e.HasIndex(x => x.UserId);
+            e.HasIndex(x => x.TokenFamily);
+            e.HasIndex(x => x.ExpiresAt);
+            e.Property(x => x.ClientId).HasMaxLength(128).IsRequired();
+            e.Property(x => x.TokenHash).HasMaxLength(128).IsRequired();
+            e.Property(x => x.Scope).HasMaxLength(1000).IsRequired();
+            e.Property(x => x.Resource).HasMaxLength(512).IsRequired();
+            e.Property(x => x.ConcurrencyStamp).IsConcurrencyToken();
+        });
+        b.Entity<OAuthAuditLog>(e =>
+        {
+            e.ToTable("oauth_audit_log");
+            e.HasKey(x => x.Id);
+            e.HasIndex(x => x.UserId);
+            e.HasIndex(x => x.ClientId);
+            e.HasIndex(x => x.CreatedAt);
+            e.Property(x => x.Event).HasMaxLength(64).IsRequired();
+            e.Property(x => x.ClientId).HasMaxLength(128).IsRequired();
+            e.Property(x => x.Scope).HasMaxLength(1000);
         });
     }
 }

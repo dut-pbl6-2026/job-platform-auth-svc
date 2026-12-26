@@ -7,10 +7,12 @@ using System.Net.Http.Headers;
 using Auth.Api.Security;
 using Auth.Api.Bootstrap;
 using Auth.Api.Endpoints;
+using Auth.Api.OAuth;
 using Auth.Api.Observability;
 using Auth.Api.Networking;
 using Auth.Api.RateLimiting;
 using Auth.Core.Interfaces;
+using Auth.Core.OAuth;
 using Auth.Core.Security;
 using Auth.Infrastructure.Data;
 using Auth.Infrastructure.Services;
@@ -72,6 +74,16 @@ if (jwt.ExpiresMinutes <= 0)
 var signingKeys = JwtSigningKeys.FromConfiguration(builder.Configuration);
 builder.Services.AddSingleton(signingKeys);
 
+builder.Services.AddSingleton(new OAuthServerSettings(
+    builder.Configuration["OAUTH_ISSUER_URL"],
+    builder.Configuration["MCP_RESOURCE_URL"]));
+builder.Services.AddSingleton<OAuthConsentTokenService>();
+builder.Services.AddSingleton(McpClientSettings.Create(
+    builder.Configuration[McpClientSettings.ClientIdKey],
+    builder.Configuration[McpClientSettings.ClientSecretKey]));
+builder.Services.AddSingleton<McpClientSeeder>();
+builder.Services.AddHostedService<McpClientSeedService>();
+
 if (string.IsNullOrWhiteSpace(conn))
     throw new InvalidOperationException("AuthDb connection string missing — set DATABASE_URL_AUTH or ConnectionStrings__AuthDb");
 
@@ -82,6 +94,7 @@ builder.Services.AddDbContext<AuthDbContext>(o => o.UseNpgsql(conn));
 var webUrl = builder.Configuration["WEB_URL"] ?? builder.Configuration["WebUrl"];
 if (string.IsNullOrWhiteSpace(webUrl) && !builder.Environment.IsDevelopment())
     throw new InvalidOperationException("WEB_URL missing — required for verification and password-reset links");
+builder.Services.AddSingleton(new OAuthPages(string.IsNullOrWhiteSpace(webUrl) ? "http://localhost:5173" : webUrl));
 
 
 // ForwardedHeaders: trusted only from configured proxies. With none configured the
@@ -314,7 +327,11 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
         };
     });
 builder.Services.AddAuthorizationBuilder()
-    .AddPolicy("AdminOnly", policy => policy.RequireAuthenticatedUser().RequireRole("Admin"));
+    .AddPolicy("AdminOnly", policy => policy.RequireAuthenticatedUser().RequireRole("Admin"))
+    // Tokens issued through OAuth carry client_id. A connected app must not manage the user's connected apps.
+    .AddPolicy(ConnectedAppEndpoints.FirstPartyPolicy, policy => policy
+        .RequireAuthenticatedUser()
+        .RequireAssertion(context => !context.User.HasClaim(claim => claim.Type == "client_id")));
 
 // Rate limiting (fine-grained, per IP): policies are declared on endpoints, counted by IRateLimitCounterStore.
 builder.Services.AddSingleton<IpRateLimiter>();
@@ -387,6 +404,8 @@ app.MapGet("/.well-known/openid-configuration", (HttpContext context) => Results
 }));
 app.MapGet("/.well-known/jwks.json", () => Results.Ok(new { keys = signingKeys.JwksKeys() }));
 app.MapAuthEndpoints();
+app.MapOAuthEndpoints();
+app.MapConnectedAppEndpoints();
 app.MapAdminEndpoints();
 app.MapInternalUserEndpoints();
 

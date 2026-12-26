@@ -155,6 +155,7 @@ public class AdminService : IAdminService
             .ToListAsync(ct);
         foreach (var token in tokens)
             token.Revoke();
+        await OAuthGrantRevocation.RevokeAsync(_db, target.Id, ct: ct);
 
         var metadata = JsonSerializer.Serialize(new { revokedRefreshTokenCount = tokens.Count });
         _db.AuditLogs.Add(new AuditLog(

@@ -4,6 +4,7 @@ using Auth.Api.Networking;
 using Auth.Api.Security;
 using Auth.Core.Entities;
 using Auth.Core.Interfaces;
+using Auth.Core.OAuth;
 using Auth.Infrastructure.Data;
 using Auth.Infrastructure.Services;
 using Microsoft.AspNetCore.Builder;
@@ -14,7 +15,6 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
-using Testcontainers.PostgreSql;
 
 namespace Auth.Tests.Fixtures;
 
@@ -36,7 +36,11 @@ public sealed class RecordingAuthFactory : WebApplicationFactory<Program>, IAsyn
     /// <summary>Token job-svc presents to auth-svc's <c>/api/internal/users/{id}/link-company</c> (AUTH_INTERNAL_TOKEN_FOR_JOB).</summary>
     public const string JobCallerInternalToken = "test-job-caller-internal-token-0123456789abcdef";
 
-    private readonly PostgreSqlContainer _container = new PostgreSqlBuilder("postgres:16-alpine").Build();
+    public const string AppCallerInternalToken = "test-app-caller-internal-token-0123456789abcdef";
+    public const string McpClientId = "mcp-server";
+    public const string McpClientSecret = "test-mcp-client-secret-0123456789abcdef";
+
+    private PostgresTestServer? _server;
 
     /// <summary>
     /// Optional counter store. Setting one instance on several factories makes those hosts share one
@@ -61,7 +65,7 @@ public sealed class RecordingAuthFactory : WebApplicationFactory<Program>, IAsyn
     /// <summary>job-svc company endpoints. Replaces the HTTP client, so no test reaches a real job-svc.</summary>
     public FakeCompanyDirectory CompanyDirectory { get; } = new();
 
-    public string ConnectionString => _container.GetConnectionString();
+    public string ConnectionString => _server!.ConnectionString;
 
     public EmailOutboxDispatcher Dispatcher => Services.GetRequiredService<EmailOutboxDispatcher>();
 
@@ -72,6 +76,12 @@ public sealed class RecordingAuthFactory : WebApplicationFactory<Program>, IAsyn
         // Read when the host is built, which happens after InitializeAsync has started the container.
         builder.UseSetting("ConnectionStrings:AuthDb", ConnectionString);
         builder.UseSetting("WEB_URL", "http://localhost:5173");
+        // OAuth 2.1 authorization server settings (SRS Part 11).
+        builder.UseSetting("OAUTH_ISSUER_URL", "https://auth.test");
+        builder.UseSetting("MCP_RESOURCE_URL", "https://mcp.test/mcp");
+        builder.UseSetting(McpClientSettings.ClientIdKey, McpClientId);
+        builder.UseSetting(McpClientSettings.ClientSecretKey, McpClientSecret);
+        builder.UseSetting(InternalServiceAuth.AppCallerTokenKey, AppCallerInternalToken);
         builder.UseSetting("AUTH_INTERNAL_TOKEN_FOR_NOTIF", NotifInternalToken);
         builder.UseSetting("JOB_INTERNAL_TOKEN_FOR_AUTH", OutboundJobToken);
         builder.UseSetting(InternalServiceAuth.JobCallerTokenKey, JobCallerInternalToken);
@@ -91,6 +101,8 @@ public sealed class RecordingAuthFactory : WebApplicationFactory<Program>, IAsyn
             services.AddSingleton<IEmailSender>(Emails);
             services.AddSingleton<ICompanyDirectoryClient>(CompanyDirectory);
             EmailOutboxWorkerRemoval.Remove(services);
+            // Tests seed the MCP client themselves, after the reset.
+            services.Remove(services.Single(d => d.ImplementationType == typeof(McpClientSeedService)));
         });
         if (RateLimitStore is not null)
             builder.ConfigureTestServices(services => services.AddSingleton(RateLimitStore));
@@ -109,7 +121,7 @@ public sealed class RecordingAuthFactory : WebApplicationFactory<Program>, IAsyn
     public async Task InitializeAsync()
     {
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
-        await _container.StartAsync(cts.Token);
+        _server = await PostgresTestServer.StartAsync(cts.Token);
         using var scope = Services.CreateScope();
         await scope.ServiceProvider.GetRequiredService<AuthDbContext>().Database.MigrateAsync(cts.Token);
     }
@@ -133,7 +145,8 @@ public sealed class RecordingAuthFactory : WebApplicationFactory<Program>, IAsyn
 
     public new async Task DisposeAsync()
     {
-        await _container.DisposeAsync();
+        if (_server is not null)
+            await _server.DisposeAsync();
         await base.DisposeAsync();
     }
 

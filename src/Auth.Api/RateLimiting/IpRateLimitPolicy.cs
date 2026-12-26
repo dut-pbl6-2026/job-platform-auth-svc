@@ -15,4 +15,10 @@ public sealed record IpRateLimitPolicy(string Name, int PermitLimit, TimeSpan Wi
     public static readonly IpRateLimitPolicy ResendVerification = new("resend-verification", 5, TimeSpan.FromHours(1));
     // AUTH-01-10 / AUTH-01-11: every request counts, whatever its outcome.
     public static readonly IpRateLimitPolicy CompanySignUp = new("register-company", 5, TimeSpan.FromHours(1));
+    public static readonly IpRateLimitPolicy OAuthRegister = new("oauth-register", 20, TimeSpan.FromHours(1));
+    public static readonly IpRateLimitPolicy OAuthAuthorize = new("oauth-authorize", 60, TimeSpan.FromMinutes(1));
+    public static readonly IpRateLimitPolicy OAuthToken = new("oauth-token", 60, TimeSpan.FromMinutes(1));
+    // The MCP server exchanges tokens for all of its users from one address, so its authenticated calls
+    // are counted per client instead of per IP.
+    public static readonly IpRateLimitPolicy OAuthTokenMcpServer = new("oauth-token-mcp", 6000, TimeSpan.FromMinutes(1));
 }

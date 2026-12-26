@@ -90,12 +90,43 @@ public static class InternalUserEndpoints
         .WithName("InternalLinkCompany")
         .ExcludeFromDescription();
 
+        // Called by app-svc only, to offer a Company's recruiters for hiring teams, assignments and tasks.
+        app.MapGet("/api/internal/companies/{companyId:guid}/members", async (
+            Guid companyId,
+            HttpContext ctx,
+            AuthDbContext db,
+            IConfiguration config,
+            ILoggerFactory loggerFactory,
+            CancellationToken ct) =>
+        {
+            var denied = InternalServiceAuth.Authorize(
+                ctx, config, InternalServiceAuth.AppCallerTokenKey, loggerFactory.CreateLogger("InternalUserEndpoints"));
+            if (denied is not null)
+                return denied;
+
+            var members = await db.Users.AsNoTracking()
+                .Where(u => u.CompanyId == companyId && u.Role == "Recruiter" && u.IsActive && u.EmailVerifiedAt != null)
+                .OrderBy(u => u.FullName).ThenBy(u => u.Id)
+                .Select(u => new InternalCompanyMember(u.Id, u.FullName, u.Email))
+                .ToListAsync(ct);
+
+            return Results.Ok(new InternalCompanyMembersResponse(members));
+        })
+        .WithTags("Internal")
+        .WithName("InternalGetCompanyMembers")
+        .ExcludeFromDescription();
+
         return app;
     }
 }
 
 /// <summary>Response of the internal user-email lookup.</summary>
 public sealed record InternalUserEmailResponse(Guid UserId, string Email);
+
+/// <summary>Response of the internal company-members lookup.</summary>
+public sealed record InternalCompanyMembersResponse(IReadOnlyList<InternalCompanyMember> Items);
+
+public sealed record InternalCompanyMember(Guid UserId, string FullName, string Email);
 
 /// <summary>Body of the job-svc call that links an approved join request's user to its Company.</summary>
 public sealed record LinkCompanyRequest(Guid CompanyId);

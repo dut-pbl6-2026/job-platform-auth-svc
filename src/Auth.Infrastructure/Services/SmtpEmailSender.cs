@@ -19,6 +19,8 @@ public class SmtpEmailSender(IConfiguration config) : IEmailSender
     /// </summary>
     public static readonly TimeSpan OperationTimeout = TimeSpan.FromSeconds(30);
 
+    public const string SenderName = "Vialo";
+
     public async Task SendAsync(EmailOutboxMessage message, CancellationToken ct = default)
     {
         var host = config["SMTP_HOST"] ?? throw new InvalidOperationException("SMTP_HOST missing after startup validation");
@@ -29,12 +31,7 @@ public class SmtpEmailSender(IConfiguration config) : IEmailSender
         var useSsl = bool.TryParse(config["SMTP_SSL"], out var ssl) ? ssl : true;
         if (!int.TryParse(portStr, out var port)) port = 587;
 
-        var (subject, html, text) = AuthEmailContent.For(message);
-        var mime = new MimeMessage();
-        mime.From.Add(MailboxAddress.Parse(from));
-        mime.To.Add(MailboxAddress.Parse(message.Recipient));
-        mime.Subject = subject;
-        mime.Body = new BodyBuilder { HtmlBody = html, TextBody = text }.ToMessageBody();
+        var mime = Compose(message, from);
 
         using var client = new SmtpClient { Timeout = (int)OperationTimeout.TotalMilliseconds };
         // MailHog local: no SSL, no auth; prod: STARTTLS/SSL
@@ -47,5 +44,20 @@ public class SmtpEmailSender(IConfiguration config) : IEmailSender
             await client.AuthenticateAsync(user, pass, ct);
         await client.SendAsync(mime, ct);
         await client.DisconnectAsync(true, ct);
+    }
+
+    /// <summary>The product name is the sender's display name, whatever name SMTP_FROM carries.</summary>
+    public static MimeMessage Compose(EmailOutboxMessage message, string from)
+    {
+        var (subject, html, text) = AuthEmailContent.For(message);
+        var sender = MailboxAddress.Parse(from);
+        sender.Name = SenderName;
+
+        var mime = new MimeMessage();
+        mime.From.Add(sender);
+        mime.To.Add(MailboxAddress.Parse(message.Recipient));
+        mime.Subject = subject;
+        mime.Body = new BodyBuilder { HtmlBody = html, TextBody = text }.ToMessageBody();
+        return mime;
     }
 }
