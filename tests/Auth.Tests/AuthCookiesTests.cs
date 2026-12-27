@@ -6,6 +6,8 @@ using Auth.Core.Contracts;
 using Auth.Infrastructure.Data;
 using Auth.Tests.Fixtures;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Auth.Tests;
@@ -82,6 +84,40 @@ public class AuthCookiesTests : IClassFixture<CustomAuthFactory>, IAsyncLifetime
         var res = await client.SendAsync(Post("/api/auth/login", new LoginRequest(email, Password)));
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         return CookiesFrom(res);
+    }
+
+    [Fact]
+    public async Task Logout_WhenRevocationCacheIsDown_Returns204AndClearsCookies()
+    {
+        using var factory = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(
+            services => services.AddSingleton<IDistributedCache, UnreachableCache>()));
+        var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost"),
+            HandleCookies = false,
+        });
+        // Signs up through this host, so the class-wide register limit of the shared host is not used.
+        var cookies = await LoginWithCookiesAsync(client);
+
+        var res = await client.SendAsync(Post("/api/auth/logout", cookies: cookies));
+
+        Assert.Equal(HttpStatusCode.NoContent, res.StatusCode);
+        Assert.Contains("expires=Thu, 01 Jan 1970", SetCookie(res, AccessCookie));
+        Assert.Contains("expires=Thu, 01 Jan 1970", SetCookie(res, RefreshCookie));
+    }
+
+    private sealed class UnreachableCache : IDistributedCache
+    {
+        private static InvalidOperationException Down() => new("Simulated cache outage");
+
+        public byte[]? Get(string key) => throw Down();
+        public Task<byte[]?> GetAsync(string key, CancellationToken token = default) => throw Down();
+        public void Refresh(string key) => throw Down();
+        public Task RefreshAsync(string key, CancellationToken token = default) => throw Down();
+        public void Remove(string key) => throw Down();
+        public Task RemoveAsync(string key, CancellationToken token = default) => throw Down();
+        public void Set(string key, byte[] value, DistributedCacheEntryOptions options) => throw Down();
+        public Task SetAsync(string key, byte[] value, DistributedCacheEntryOptions options, CancellationToken token = default) => throw Down();
     }
 
     [Fact]

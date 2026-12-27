@@ -144,6 +144,11 @@ if (!string.IsNullOrWhiteSpace(redisUrl))
     // with the pipeline, so this connection is opened at startup.
     builder.Services.AddSingleton<IRateLimitCounterStore>(_ =>
         new RedisRateLimitCounterStore(ConnectionMultiplexer.Connect(RateLimitRedisOptions.Create(redisOptions))));
+
+    // OAuth consent tokens are single use across replicas (SET NX). Connected on first use, with the
+    // shared options rather than the short rate-limit timeouts, because this check fails closed.
+    builder.Services.AddSingleton<IConnectionMultiplexer>(_ => ConnectionMultiplexer.Connect(redisOptions.Clone()));
+    builder.Services.AddSingleton<IConsentJtiStore, RedisConsentJtiStore>();
 }
 else
 {
@@ -154,6 +159,7 @@ else
     builder.Services.AddDistributedMemoryCache();
     builder.Services.TryAddSingleton(TimeProvider.System);
     builder.Services.AddSingleton<IRateLimitCounterStore, LocalRateLimitCounterStore>();
+    builder.Services.AddSingleton<IConsentJtiStore, LocalConsentJtiStore>();
 }
 
 // Application Services

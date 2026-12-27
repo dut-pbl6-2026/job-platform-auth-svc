@@ -10,7 +10,9 @@ using Auth.Core.Interfaces;
 using Auth.Infrastructure.Data;
 using Auth.Tests.Fixtures;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using StackExchange.Redis;
 using Xunit;
 
 namespace Auth.Tests;
@@ -206,6 +208,67 @@ public class OAuthAuthorizationFlowTests : IClassFixture<RecordingAuthFactory>
             }));
         Assert.Equal(HttpStatusCode.BadRequest, afterRevoke.StatusCode);
     }
+
+    [Fact]
+    public async Task Parallel_submits_of_one_consent_token_issue_one_code()
+    {
+        await _factory.ResetAsync();
+        var token = await ConsentTokenAsync(_client);
+
+        var responses = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => AllowAsync(_client, token)));
+
+        Assert.Single(responses, r => r.StatusCode == HttpStatusCode.Found);
+        Assert.Equal(7, responses.Count(r => r.StatusCode == HttpStatusCode.BadRequest));
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AuthDbContext>();
+        Assert.Equal(1, db.OAuthAuthorizationCodes.Count());
+    }
+
+    [Fact]
+    public async Task Decision_is_refused_when_the_single_use_store_is_down()
+    {
+        await _factory.ResetAsync();
+        using var factory = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(
+            services => services.AddSingleton<IConsentJtiStore, UnreachableJtiStore>()));
+        var client = factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        var token = await ConsentTokenAsync(client);
+
+        var response = await AllowAsync(client, token);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
+        Assert.Null(response.Headers.Location);
+    }
+
+    private sealed class UnreachableJtiStore : IConsentJtiStore
+    {
+        public Task<bool> TryConsumeAsync(string jti, TimeSpan ttl, CancellationToken ct = default) =>
+            throw new RedisConnectionException(ConnectionFailureType.UnableToConnect, "Simulated Redis outage");
+    }
+
+    private async Task<string> ConsentTokenAsync(HttpClient client)
+    {
+        var email = await SeedUserAsync();
+        var form = new Dictionary<string, string>(AuthorizeParams(await RegisterClientAsync()))
+        {
+            ["email"] = email,
+            ["password"] = Password,
+        };
+        var login = await client.PostAsync("/oauth/authorize/login", new FormUrlEncodedContent(form));
+        var html = await login.Content.ReadAsStringAsync();
+        var match = Regex.Match(html, "name=\"consent_token\" value=\"([^\"]+)\"");
+        Assert.True(match.Success, html);
+        return match.Groups[1].Value;
+    }
+
+    private static Task<HttpResponseMessage> AllowAsync(HttpClient client, string consentToken) =>
+        client.PostAsync(
+            "/oauth/authorize/decision",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["consent_token"] = consentToken,
+                ["decision"] = "allow",
+            }));
 
     private async Task<string> SeedUserAsync()
     {

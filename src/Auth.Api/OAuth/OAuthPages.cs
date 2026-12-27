@@ -32,6 +32,11 @@ public sealed record OAuthErrorView(string Title, string Message, int StatusCode
         "Kết nối ứng dụng AI chưa được bật trên máy chủ này.",
         StatusCodes.Status503ServiceUnavailable);
 
+    public static readonly OAuthErrorView Unavailable = new(
+        "Tạm thời không thể kết nối",
+        "Hệ thống đang gặp sự cố nên chưa thể cấp quyền. Vui lòng thử lại sau ít phút.",
+        StatusCodes.Status503ServiceUnavailable);
+
     public static OAuthErrorView TooManyAttempts(long retryAfterSeconds)
     {
         var minutes = Math.Max(1, (retryAfterSeconds + 59) / 60);

@@ -213,6 +213,7 @@ public static class AuthEndpoints
             HttpContext http,
             IAuthService svc,
             Microsoft.Extensions.Caching.Distributed.IDistributedCache cache,
+            ILogger<Program> logger,
             CancellationToken ct) =>
         {
             var sub = user.FindFirstValue(ClaimTypes.NameIdentifier) ?? user.FindFirstValue("sub");
@@ -239,14 +240,23 @@ public static class AuthEndpoints
                     ttl = remaining > TimeSpan.Zero ? remaining.Add(TimeSpan.FromMinutes(1)) : TimeSpan.FromMinutes(1);
                 }
 
-                await cache.SetStringAsync(
-                    $"job-platform:auth:revoked-jti:{jti}",
-                    "1",
-                    new Microsoft.Extensions.Caching.Distributed.DistributedCacheEntryOptions
-                    {
-                        AbsoluteExpirationRelativeToNow = ttl,
-                    },
-                    ct);
+                try
+                {
+                    await cache.SetStringAsync(
+                        $"job-platform:auth:revoked-jti:{jti}",
+                        "1",
+                        new Microsoft.Extensions.Caching.Distributed.DistributedCacheEntryOptions
+                        {
+                            AbsoluteExpirationRelativeToNow = ttl,
+                        },
+                        ct);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // The refresh token is already revoked. Failing here would also drop the cookie-clear
+                    // headers, so the logout succeeds and the access token lasts until it expires.
+                    logger.LogWarning(ex, "Access token revocation failed at logout for user {UserId}", userId);
+                }
             }
 
             return Results.NoContent();
