@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Microsoft.Extensions.Caching.Distributed;
 using Auth.Api.Filters;
 using Auth.Core.Contracts;
 using Auth.Api.RateLimiting;
@@ -211,6 +212,8 @@ public static class AuthEndpoints
             LogoutRequest? req,
             HttpContext http,
             IAuthService svc,
+            Microsoft.Extensions.Caching.Distributed.IDistributedCache cache,
+            ILogger<Program> logger,
             CancellationToken ct) =>
         {
             var sub = user.FindFirstValue(ClaimTypes.NameIdentifier) ?? user.FindFirstValue("sub");
@@ -223,6 +226,38 @@ public static class AuthEndpoints
             var result = await svc.LogoutAsync(userId, token, ct);
             if (!result.IsSuccess)
                 return Results.BadRequest(new Microsoft.AspNetCore.Mvc.ProblemDetails { Status = 400, Detail = result.Error });
+
+            // Revoke the current access token by jti so single-session logout takes effect immediately
+            // without terminating the user's other active devices.
+            var jti = user.FindFirstValue(System.IdentityModel.Tokens.Jwt.JwtRegisteredClaimNames.Jti);
+            if (!string.IsNullOrWhiteSpace(jti))
+            {
+                var expRaw = user.FindFirstValue(System.IdentityModel.Tokens.Jwt.JwtRegisteredClaimNames.Exp);
+                var ttl = TimeSpan.FromMinutes(65);
+                if (long.TryParse(expRaw, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var expSeconds))
+                {
+                    var remaining = DateTimeOffset.FromUnixTimeSeconds(expSeconds) - DateTimeOffset.UtcNow;
+                    ttl = remaining > TimeSpan.Zero ? remaining.Add(TimeSpan.FromMinutes(1)) : TimeSpan.FromMinutes(1);
+                }
+
+                try
+                {
+                    await cache.SetStringAsync(
+                        $"job-platform:auth:revoked-jti:{jti}",
+                        "1",
+                        new Microsoft.Extensions.Caching.Distributed.DistributedCacheEntryOptions
+                        {
+                            AbsoluteExpirationRelativeToNow = ttl,
+                        },
+                        ct);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // The refresh token is already revoked. Failing here would also drop the cookie-clear
+                    // headers, so the logout succeeds and the access token lasts until it expires.
+                    logger.LogWarning(ex, "Access token revocation failed at logout for user {UserId}", userId);
+                }
+            }
 
             return Results.NoContent();
         })

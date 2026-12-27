@@ -57,9 +57,10 @@ public static class InternalUserEndpoints
             if (body.CompanyId == Guid.Empty)
                 return Results.ValidationProblem(new Dictionary<string, string[]> { ["CompanyId"] = ["CompanyId is required"] });
 
-            // One conditional update: it applies only while the account has no Company, so two approvals cannot both win.
+            // One conditional update: it applies only while the account has no Company and is not a platform Admin,
+            // so two approvals cannot both win and an Admin cannot be demoted to Recruiter.
             var linked = await db.Users
-                .Where(u => u.Id == id && u.CompanyId == null)
+                .Where(u => u.Id == id && u.CompanyId == null && u.Role != "Admin")
                 .ExecuteUpdateAsync(s => s
                     .SetProperty(u => u.CompanyId, body.CompanyId)
                     .SetProperty(u => u.Role, "Recruiter")
@@ -72,10 +73,18 @@ public static class InternalUserEndpoints
 
             var user = await db.Users.AsNoTracking()
                 .Where(u => u.Id == id)
-                .Select(u => new { u.CompanyId })
+                .Select(u => new { u.CompanyId, u.Role })
                 .FirstOrDefaultAsync(ct);
             if (user is null)
                 return Results.NotFound();
+            if (string.Equals(user.Role, "Admin", StringComparison.OrdinalIgnoreCase))
+            {
+                logger.LogWarning("AUDIT AuthEvent=CompanyLinkRefusedAdmin UserId={UserId} CompanyId={CompanyId}", id, body.CompanyId);
+                return Results.Problem(
+                    statusCode: 409,
+                    title: "Admin account cannot be linked to a company",
+                    detail: "Platform Admin accounts cannot be linked or demoted to Recruiter.");
+            }
             if (user.CompanyId == body.CompanyId)
                 return Results.NoContent();
 
