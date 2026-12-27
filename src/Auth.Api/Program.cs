@@ -4,6 +4,7 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Net.Http.Headers;
+using Microsoft.Extensions.Caching.Distributed;
 using Auth.Api.Security;
 using Auth.Api.Bootstrap;
 using Auth.Api.Endpoints;

@@ -25,6 +25,26 @@ public class OAuthConsentTokenServiceTests
         "https://mcp.example.com/mcp");
 
     [Fact]
+    public void CreatedToken_DoesNotExposeCleartextPayloadInJwtBody()
+    {
+        var service = Service();
+        var payload = Payload();
+
+        var token = service.Create(payload);
+        var parts = token.Split('.');
+        Assert.Equal(3, parts.Length);
+
+        var bodyPadded = parts[1].Replace('-', '+').Replace('_', '/');
+        bodyPadded = bodyPadded.PadRight(bodyPadded.Length + (4 - bodyPadded.Length % 4) % 4, '=');
+        var decodedBody = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(bodyPadded));
+
+        Assert.DoesNotContain(payload.UserId.ToString(), token);
+        Assert.DoesNotContain(payload.UserId.ToString(), decodedBody);
+        Assert.DoesNotContain(payload.CodeChallenge, token);
+        Assert.DoesNotContain(payload.CodeChallenge, decodedBody);
+    }
+
+    [Fact]
     public void CreatedToken_RoundTrips()
     {
         var service = Service();

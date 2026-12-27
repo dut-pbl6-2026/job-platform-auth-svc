@@ -468,6 +468,13 @@ public class AuthService : IAuthService
         user.UpdatePassword(_hasher.Hash(request.NewPassword));
         stored.MarkUsed();
 
+        // Invalidate every other unused password-reset token for this user so no sibling link can be replayed.
+        var otherResetTokens = await _db.PasswordResetTokens
+            .Where(x => x.UserId == user.Id && x.Id != stored.Id && !x.IsUsed)
+            .ToListAsync(ct);
+        foreach (var other in otherResetTokens)
+            other.MarkUsed();
+
         var actives = await _db.RefreshTokens.Where(x => x.UserId == user.Id && !x.IsRevoked).ToListAsync(ct);
         foreach (var t in actives) t.Revoke();
         await OAuthGrantRevocation.RevokeAsync(_db, user.Id, ct: ct);

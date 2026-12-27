@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Microsoft.Extensions.Caching.Distributed;
 using Auth.Api.OAuth;
 using Auth.Api.RateLimiting;
 using Auth.Core.Entities;
@@ -170,6 +171,7 @@ public static class OAuthEndpoints
         AuthDbContext db,
         OAuthConsentTokenService consentTokens,
         ITokenRevocationStore revocationStore,
+        Microsoft.Extensions.Caching.Distributed.IDistributedCache cache,
         OAuthPages pages,
         ILogger<Program> logger,
         CancellationToken cancellationToken)
@@ -178,10 +180,27 @@ public static class OAuthEndpoints
             return pages.Error(OAuthErrorView.InvalidRequest);
 
         var form = await context.Request.ReadFormAsync(cancellationToken);
-        var payload = consentTokens.Validate(form["consent_token"]);
+        var validated = consentTokens.ValidateWithId(form["consent_token"]);
 
-        if (payload is null)
+        if (validated is null)
             return pages.Error(OAuthErrorView.Expired);
+
+        var (payload, jti) = validated.Value;
+        // Consume jti on first submission (allow or deny) so consent_token cannot be replayed within its 5m lifetime.
+        var usedKey = $"job-platform:oauth:consent-jti:{jti}";
+        if (await cache.GetStringAsync(usedKey, cancellationToken) is not null)
+        {
+            logger.LogWarning("AUDIT OAuthEvent=ConsentTokenReplay ClientId={ClientId} UserId={UserId}", payload.ClientId, payload.UserId);
+            return pages.Error(OAuthErrorView.Expired);
+        }
+        await cache.SetStringAsync(
+            usedKey,
+            "1",
+            new Microsoft.Extensions.Caching.Distributed.DistributedCacheEntryOptions
+            {
+                AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(6),
+            },
+            cancellationToken);
 
         if (!string.Equals(form["decision"], "allow", StringComparison.Ordinal))
         {

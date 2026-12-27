@@ -72,11 +72,28 @@ public class OAuthAuthorizationFlowTests : IClassFixture<RecordingAuthFactory>
         Assert.Equal(HttpStatusCode.Found, deny.StatusCode);
         Assert.Contains("error=access_denied", deny.Headers.Location!.ToString());
 
-        var decision = await _client.PostAsync(
+        // Single-use enforcement: replaying a consumed consent_token must be rejected.
+        var replay = await _client.PostAsync(
             "/oauth/authorize/decision",
             new FormUrlEncodedContent(new Dictionary<string, string>
             {
                 ["consent_token"] = tokenMatch.Groups[1].Value,
+                ["decision"] = "allow",
+            }));
+        Assert.Equal(HttpStatusCode.BadRequest, replay.StatusCode);
+
+        // Obtain a fresh consent_token after deny and approve it.
+        var loginAgain = await _client.PostAsync("/oauth/authorize/login", new FormUrlEncodedContent(loginForm));
+        Assert.Equal(HttpStatusCode.OK, loginAgain.StatusCode);
+        var freshConsentHtml = await loginAgain.Content.ReadAsStringAsync();
+        var freshTokenMatch = Regex.Match(freshConsentHtml, "name=\"consent_token\" value=\"([^\"]+)\"");
+        Assert.True(freshTokenMatch.Success, freshConsentHtml);
+
+        var decision = await _client.PostAsync(
+            "/oauth/authorize/decision",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["consent_token"] = freshTokenMatch.Groups[1].Value,
                 ["decision"] = "allow",
             }));
         Assert.Equal(HttpStatusCode.Found, decision.StatusCode);
