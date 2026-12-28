@@ -28,10 +28,11 @@ public class SmtpEmailSender(IConfiguration config) : IEmailSender
         var user = config["SMTP_USER"];
         var pass = config["SMTP_PASS"];
         var from = config["SMTP_FROM"] ?? throw new InvalidOperationException("SMTP_FROM missing after startup validation");
+        var senderName = config["SMTP_FROM_NAME"];
         var useSsl = bool.TryParse(config["SMTP_SSL"], out var ssl) ? ssl : true;
         if (!int.TryParse(portStr, out var port)) port = 587;
 
-        var mime = Compose(message, from);
+        var mime = Compose(message, from, senderName);
 
         using var client = new SmtpClient { Timeout = (int)OperationTimeout.TotalMilliseconds };
         // MailHog local: no SSL, no auth; prod: STARTTLS/SSL
@@ -46,12 +47,15 @@ public class SmtpEmailSender(IConfiguration config) : IEmailSender
         await client.DisconnectAsync(true, ct);
     }
 
-    /// <summary>The product name is the sender's display name, whatever name SMTP_FROM carries.</summary>
-    public static MimeMessage Compose(EmailOutboxMessage message, string from)
+    /// <summary>
+    /// The sender's display name comes from SMTP_FROM_NAME when configured, else the product name,
+    /// whatever name SMTP_FROM carries.
+    /// </summary>
+    public static MimeMessage Compose(EmailOutboxMessage message, string from, string? senderName = null)
     {
         var (subject, html, text) = AuthEmailContent.For(message);
         var sender = MailboxAddress.Parse(from);
-        sender.Name = SenderName;
+        sender.Name = string.IsNullOrWhiteSpace(senderName) ? SenderName : senderName;
 
         var mime = new MimeMessage();
         mime.From.Add(sender);
